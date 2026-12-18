@@ -1,0 +1,10 @@
+NOTICE
+
+This repository's source code and documentation are licensed under the MIT
+License in LICENSE. That licence covers the code in this repository only.
+
+The ad data this project serves belongs to Divar and its users. This project
+is not affiliated with, endorsed by, or operated by Divar.
+
+The Vazirmatn font files in assets/ are by Saber Rastikerdar under the SIL Open
+Font License 1.1; see assets/OFL-Vazirmatn.txt.
