@@ -1,0 +1,27 @@
+name = "divar-mcp"
+main = "dist/worker.js"
+
+# Hosted deployment runs on the mmdju2 account (9c977931d9986a0f08ea5ad4f7e64cec)
+# with `npx wrangler deploy --profile mmdju2`. To deploy your own copy, replace
+# account_id with your own Cloudflare account id (or remove it and log in) and
+# run `npx wrangler deploy`; the in-code rate limiter keeps working without the
+# binding below.
+account_id = "9c977931d9986a0f08ea5ad4f7e64cec"
+
+compatibility_date = "2026-09-01"
+
+# Keyless and stateless: no secrets, and the rate limiter below is the only
+# binding. The compact-response cache rides the Cache API (per-colo, shared
+# across isolates, no binding) - it only reduces how often we call Divar, never
+# affects correctness.
+
+# The per-IP budget the hosted deployment counts: Cloudflare's counter is shared
+# by the isolates of an edge location, where the window in src/ratelimit.ts only
+# ever sees one isolate - that one stays as the guard for a deployment made from
+# this source. Both keys are the client IP, so the two layers count the same
+# thing, and `limit`/`period` must keep matching RATE_LIMIT_MAX_REQUESTS /
+# RATE_LIMIT_WINDOW_MS in src/config.ts (tests/ratelimit.test.mjs asserts it).
+[[ratelimits]]
+name = "MCP_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }

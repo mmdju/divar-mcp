@@ -126,11 +126,57 @@ export interface AdDetails extends Omit<AdCard, "badges" | "has_video" | "time_a
   district_slug: string | null; // Latin district slug from webengage
   brand_model: string | null; // canonical model, e.g. "Pride 131 SE"
   price_source: string | null; // "jsonld" | "list row 'قیمت پایه'" | "webengage.price"
-  // Same three price fields as AdCard - a placeholder is a fact about the ad,
-  // not about which lane fetched it.
+  // Same price-honesty fields as AdCard (placeholder flag, note, price_reading,
+  // deposit flag and shared_housing) - a placeholder is a fact about the ad, not
+  // about which lane fetched it. Rentals carry both lines separately.
   monthly_rent_toman: number | null;
   expires_at: string | null; // seo.unavailable_after
   chat_enabled: boolean; // same source as has_chat on this lane
-  seller_type: string | null; // "personal", or a store type
-  business_token: string | null; // null for a private seller
+  seller_type: string | null; // "personal", or a store type ("marketplace", "premium-panel", ...)
+  business_token: string | null; // Divar's business_ref; null for a private seller
+}
+
+// ---------------------------------------------------------------------------
+// Tool-specific wrappers
+// ---------------------------------------------------------------------------
+
+// search_ads item: AdCard + optional page-level disclosures.
+// A page carries unknown_cities/city_resolved/city_note, cities_ignored,
+// city_applied:false + city_applied_note, filters_not_applied + filters_note,
+// options_note, sort_note, exchange_note, seller_type_note, brand_model_note,
+// category_note, page_requested/page_returned/page_note, pages_requested,
+// pages_returned/pages_note, placeholder_price_ads/placeholder_price_kinds/
+// placeholder_price_note, shared_housing_ads/shared_housing_note and query_retried/query_used.
+
+// find_best_value pick: AdCard + a human-readable why[] array.
+export interface BestValuePick extends AdCard {
+  why: string[];
+}
+
+// market_price comparison block for the target ad.
+export interface MarketComparison {
+  price_toman: number | null;
+  position: "below_median" | "around_median" | "above_median" | "unknown";
+  vs_median_percent?: number;
+  percentile?: number;
+  read: string;
+  price_is_placeholder?: boolean;
+  price_placeholder_kind?: AdCard["price_placeholder_kind"];
+  price_note?: string | null;
+  price_reading?: PriceReading;
+}
+
+// market_price sample (the numbers above are one reading; sample_views holds
+// every cut of the same pool with left_out_ads per view).
+export interface MarketSample {
+  priced_ads: number;
+  negotiable_ads_excluded: number;
+  unpriced_ads_excluded: number;
+  placeholder_prices_excluded: number;
+  shared_housing_excluded?: number;
+  min_toman: number;
+  p25_toman: number;
+  median_toman: number;
+  p75_toman: number;
+  max_toman: number;
 }

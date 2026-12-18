@@ -4,7 +4,7 @@ No install: python examples/python.py
 
 Talks Streamable HTTP the same way verify-live.mjs does: initialize,
 list tools, call search_ads + ad_details, print compact cards.
-Copy it into your own project and adapt freely (MIT).
+Copy it into your own project and adapt freely under the MIT licence.
 """
 import json
 import os
@@ -68,7 +68,8 @@ def main():
     data = json.loads(details["result"]["content"][0]["text"])
     specs = data.get("specs") or []
     print(f"details token={data.get('token')} | specs: {len(specs)} | url ok: {bool(data.get('url'))}")
-    assert "phone" not in json.dumps(data), "phone field leaked!"
+    import re
+    assert not re.search(r'"(phone|mobile|contact_number)"\s*:', json.dumps(data, ensure_ascii=False)), "phone field leaked!"
 
 
 if __name__ == "__main__":

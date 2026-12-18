@@ -1,0 +1,45 @@
+{
+  "name": "divar-mcp",
+  "private": true,
+  "version": "0.11.0",
+  "license": "MIT",
+  "description": "MCP server for Divar: search, inspect and compare classified ads on Iran's largest marketplace. Read-only, no API key.",
+  "keywords": [
+    "divar",
+    "mcp",
+    "model-context-protocol",
+    "cloudflare-workers",
+    "classifieds"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.js",
+    "serve": "node dist/index.js --http",
+    "test": "npm run build && node --test tests/normalize.test.mjs tests/cards.test.mjs tests/tools.test.mjs tests/filters-expanded.test.mjs tests/agent-surface.test.mjs tests/cache.test.mjs tests/kenar.test.mjs tests/city-resolve.test.mjs tests/taxonomy.test.mjs tests/timeout.test.mjs tests/docs-sync.test.mjs tests/http.test.mjs tests/ratelimit.test.mjs tests/partial-failure.test.mjs tests/annotations.test.mjs tests/version-sync.test.mjs tests/fixtures.test.mjs tests/worker-graph.test.mjs tests/prompts-resources.test.mjs tests/health.test.mjs tests/test-manifest.test.mjs tests/caption.test.mjs",
+    "eval": "npm run build && node scripts/eval.mjs",
+    "test:live": "npm run build && node scripts/test-client.mjs",
+    "verify:remote": "node scripts/verify-remote.mjs",
+    "probe": "node scripts/probe-api.mjs",
+    "probe:filters": "node scripts/probe-filters.mjs",
+    "probe:seller": "node scripts/probe-seller-type.mjs",
+    "fixtures:record": "npm run build && node scripts/fixtures-record.mjs",
+    "fixtures:check": "npm run build && node scripts/fixtures-shape-check.mjs",
+    "fuzz": "npm run build && node scripts/fuzz-invalid.mjs",
+    "vendor:assets": "node scripts/vendor-assets.mjs",
+    "probe:category": "node scripts/probe-category-apply.mjs",
+    "probe:city": "node scripts/probe-city-apply.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "fa-text-utils": "git+https://github.com/mmdju/fa-text-utils.git#v1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.0",
+    "wrangler": "^4.135.0"
+  }
+}

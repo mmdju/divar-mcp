@@ -2,15 +2,39 @@
 
 ![Divar MCP banner](assets/divar-mcp.png)
 
-A public MCP server that gives AI agents **real Divar knowledge**: search **Iran's largest classifieds**, **prices in Toman**, categories and neighbourhoods, car mileage and phone specs, rental deposit + rent, ad details, side-by-side comparisons and a live price verdict. **Read-only, no key needed. No login, no phone numbers - ever.**
+A public MCP server that gives AI agents real Divar knowledge: search **Iran's largest classifieds**, prices in Toman, categories, neighbourhoods and provinces, property filters, car and phone specs, ad details, side-by-side comparisons and a live price verdict. **Read-only, no key needed, no login, no phone numbers.**
 
 **Live endpoint:** `https://divar-mcp.mmdju2.workers.dev/mcp` (Streamable HTTP, stateless)
 
-**[نسخه فارسی](README_FA.md)** · **[Examples](examples/sample-calls.md)** · **[Tool reference](docs/tools.md)** · **[Changelog](CHANGELOG.md)**
+**[نسخهٔ فارسی](README_FA.md)** · **[Examples](examples/sample-calls.md)** · **[Tool reference](docs/tools.md)** · **[Architecture](docs/architecture.md)** · **[Changelog](CHANGELOG.md)** · **[Security](SECURITY.md)**
+
+## What you can ask
+
+- "پراید زیر ۳۰۰ میلیون چیه؟"
+- "یه آپارتمان دوخوابه برای اجاره تو تهران می‌خوام، پارکینگ هم داشته باشه"
+- "قیمت هر متر آپارتمان سه‌خوابه تو منطقه ۵ چنده؟"
+- "از این دو تا ۲۰۷ کدوم به صرفه‌تره؟"
+- "این گوشی ۲۰ میلیون می‌ارزه؟"
+
+The agent turns the question into real Divar category slugs, city and district ids, and verified filters, then returns compact cards with the ad URL.
+
+## Tools (7)
+
+| Tool | What it answers |
+|---|---|
+| `divar_suggest` | Vague wording to category slugs, city and district ids - all **236 categories**, **1177 cities** and **31 provinces** |
+| `search_ads` | Free text plus city/cities, category, districts, price, photo/video, sort, exchange and seller filters; compact cards |
+| `ad_details` | One ad in full: price, specs, amenities, condition scores, photos, tags, map, expiry, chat flag, seller type |
+| `get_ads_batch` | Shortlist cards for up to 10 tokens with the same decision facts |
+| `compare_ads` | 2 to 5 ads: price spread, only the specs that differ, and both readings of the set median |
+| `find_best_value` | "Best X under Y Toman" - picks ranked by what the budget reaches, judged against the uncapped market |
+| `market_price` | "Is this price normal?" - median and quartiles of a live sample, with exclusions stated |
+
+Every tool is read-only (`readOnlyHint: true`) and needs no credentials. MCP **prompts** (`compare-ads`, `best-under-budget`) and **resources** (`divar://cities`, `divar://cities-fa`, `divar://categories`, `divar://category-filters`, `divar://category-filters/{slug}`) ride along as reference data.
 
 ## Connect in 30 seconds
 
-Any MCP client, **one URL**. Cline / Cursor / Claude Desktop (`mcp.json` style):
+Any MCP client, one URL. For Cline, Cursor or Claude Desktop (`mcp.json` style):
 
 ```json
 {
@@ -20,87 +44,86 @@ Any MCP client, **one URL**. Cline / Cursor / Claude Desktop (`mcp.json` style):
 }
 ```
 
-Then just talk: **"pride under 300 million"**, **"two-bedroom to rent in Tehran"**, **"is this 207 a good deal?"**, **"cheapest iPhone 13 in Mashhad"**.
+If your client uses another shape for remote servers (`"type": "streamableHttp"` or a `url` field), keep the same URL. Browser-based MCP clients also work: the endpoint answers CORS preflights (`OPTIONS /mcp`).
 
-Agents running in a browser work too - the endpoint answers CORS preflights (`OPTIONS /mcp`).
+## Filters wired in 0.11.0
 
-## 7 tools
+Every filter below was tested against the live Divar endpoint with a value-level probe (two disjoint windows must return two different pages, or an unknown enum value must return HTTP 400) before it was wired.
 
-| Tool | What it answers |
-|---|---|
-| `divar_suggest` | Vague wording to **real search terms, category slugs, city and district ids** - all **236 categories** and **1177 cities** |
-| `search_ads` | "Show me X", price checks - **filters, sorting, paging**; one call can scan and merge up to 5 pages |
-| `ad_details` | Everything about one ad: **price, specs, amenities, condition scores, photos, map, expiry, chat flag, seller type** |
-| `get_ads_batch` | Shortlist cards for **up to 10 tokens** - feeds `compare_ads`, and each card says who is selling and until when |
-| `compare_ads` | "Which of these?" - **only the specs that actually differ**, plus the middle of the set and where each ad sits |
-| `find_best_value` | "Best X under Y Toman" - **picks ranked by what the budget reaches**, judged against the uncapped market (`market_scale`) |
-| `market_price` | **"Is this price normal?"** - the median of a live sample, with its size and what it kept out of the maths |
+- **Property rent**: `apartment-rent`, `house-villa-rent`, `office-rent`, `shop-rent`, `commercial-rent`, `industry-agriculture-business-rent` and the `residential-rent` parent. Size, rooms, deposit and monthly rent, verified amenities, seller type and building facts where the leaf accepts them.
+- **Property sale**: `apartment-sell`, `house-villa-sell`, `residential-sell`, `commercial-sell`, `office-sell`, `shop-sell`, `plot-old`, `industry-agriculture-business-sell`. **Price per square metre** (`min_price_per_sqm_toman` / `max_price_per_sqm_toman`) works on every sale leaf above; building facts apply where the leaf supports them (all on `apartment-sell`, all but tower facts on `house-villa-sell`, age + floor on `office-sell`, age on `shop-sell` and `industry-agriculture-business-sell`); **deed type** (`deed_type`: تک‌برگ / منگوله‌دار / قول‌نامه‌ای / سایر) is only on `apartment-sell` and `house-villa-sell`.
+- **Cars** (`light`): mileage, body type, colour, fuel, gearbox, chassis / motor / body condition, manufacturer origin, insurance months, model year, instalment, seller type (personal or نمایشگاه) and exchange.
+- **Phones (`mobile-phones`)**: model, condition, storage, RAM, colour, SIM slots, instalment, **originality** (`اصل` / `غیر اصل`), seller type, exchange and sort. **Tablets (`mobile-tablet`)**: condition, seller type, exchange and sort.
+- **Any filter a leaf cannot carry is disclosed** in `filters_not_applied` under the parameter name you used, never dropped in silence. `divar_suggest` returns `category_filters` in the same caller-facing vocabulary.
 
-Every tool is read-only (`readOnlyHint: true`) and needs no credentials. MCP **prompts** (`compare-ads`, `best-under-budget`) and **resources** (`divar://cities`, `divar://categories`, `divar://category-filters/{slug}`) ride along - reference data without spending a tool call.
+## Honest data rules
 
-Notes for agent builders:
-
-- **All prices are in Toman** (1 Toman = 10 Rial), and a negotiable ad returns `price_toman: null` - never 0. Ads sell in hours, so link the ad URL and let the user confirm.
-- **Not every number in a price field is a price.** A seller who will not publish one types a fake (`۱,۰۰۰ تومان`, repeated digits) - those ads stay in every list, labelled **`price_is_placeholder`** with a `price_note`, and never set a median. The evidence rides along as **`price_reading`**, so the caller judges the number instead of trusting it.
-- **A rent ad has two numbers.** `price_toman` is the monthly rent, `deposit_toman` (ودیعه) rides beside it, each with its own flag. A room in a shared home (`همخونه` / `هماتاقی` / `اجاره اتاق`) carries **`shared_housing`** - a room's price is not a flat's rent.
-- **Divar's November 2026 filters are wired**: car `body_type` (suv, sedan, …), `seller_type: "shop"` on cars (نمایشگاه), and the building facts on `apartment-sell` / `house-villa-sell`. Each was probed against the live endpoint before it reached the server.
-- Start vague queries with **`divar_suggest`**: a district needs an **id**, a name alone will not filter it.
-- Anything with a **budget** or the word **"best"** goes to **`find_best_value`** - plain search only walks the pages you ask for.
-- **Negotiable ads are not hidden.** `find_best_value` ranks priced ads first by default; `include_negotiable: true` adds the توافقی picks last, with `price_toman: null` and an "ask the seller" line.
-- **`market_price` is not an appraisal.** It says how many ads it compared and keeps placeholder prices out of the maths.
-- Results are **capped** (default 10, max 30) and `page` goes up to max 50 - the caps protect agent context. Persian queries are folded (yeh/kaf, Persian digits, ZWNJ) with one automatic retry when a spelling variant comes back empty.
-- **[examples/sample-calls.md](examples/sample-calls.md)** has eight copy-paste flows, and **[docs/tools.md](docs/tools.md)** has every parameter, which filters each category honours, and what is deliberately absent.
-
-## How it works
-
-How a question becomes an answer. No user data is stored anywhere in this path.
-
-```mermaid
-flowchart LR
-    subgraph you [Your machine]
-        agent[AI agent<br/>Cline / Cursor / Claude]
-    end
-    subgraph cf [Cloudflare Workers]
-        worker[divar-mcp<br/>stateless, no database]
-    end
-    dv[(Divar public web listings<br/>api.divar.ir)]
-
-    agent -->|POST /mcp<br/>Streamable HTTP, no key| worker
-    worker -->|HTTPS + polite pacing<br/>reads only| dv
-    dv -->|large JSON payloads| worker
-    worker -->|small cards<br/>toman, district, URL| agent
-```
-
-What this means:
-
-- **Stateless.** Every request stands alone - no sessions, no accounts, nothing to log in to.
-- **Read-only.** All 7 tools carry `readOnlyHint`. Nothing here can post, change or delete anything.
-- **No user data.** Nothing about you is stored. What the server does keep: a short-lived response cache (10 minutes for searches and ads, 24 hours for the city/category lists).
-- **Rate-limit aware.** Search requests go out 800 ms apart, ad details 2 s apart with backoff, and Divar's model lists are cached for a day - load on your side never leaves this server as a burst.
-- **Undocumented upstream.** Divar's public API can change without notice, which is exactly why the [verify script](scripts/verify-live.mjs) exists.
-
-## Trust, verified
-
-Don't take my word for it - check the live server yourself:
-
-```bash
-node scripts/verify-live.mjs   # needs Node.js 18+, nothing to install
-```
-
-It lists all 7 tools over Streamable HTTP, runs a search + details read + a `market_price` pricing + a privacy sweep + error paths, asserts the honest-data contract (Toman prices, negotiable = `null`, actionable errors), and compares the version the live service reports against the newest release in this repo - so a deployment that lags these docs cannot stay quiet. The same script runs **hourly in CI** ([![Live verify](https://github.com/mmdju/divar-mcp/actions/workflows/verify.yml/badge.svg)](https://github.com/mmdju/divar-mcp/actions/workflows/verify.yml)). See [docs/architecture.md](docs/architecture.md) for the full path, and [examples/python.py](examples/python.py) for a copy-paste client.
+- **All prices are in Toman** (1 Toman = 10 Rials). Negotiable ads have `price_toman: null`, never 0.
+- **Not every number in a price field is a price.** A seller who will not publish one may type `۱,۰۰۰ تومان` or a repeated digit. Those ads stay in every list, labelled with `price_is_placeholder`, `price_note` and `price_reading` (what fired, how strong it is, and for market signals the median, sample size and 5% threshold behind it). They never set a median or a cheapest price while enough honestly priced ads remain: at least 2 in `compare_ads`, at least 5 in `market_price`, and at least 4 on a `market_scale` page. A thinner sample keeps them in the maths and the response says so.
+- **A rent ad has two numbers.** `price_toman` is the monthly rent and `deposit_toman` (ودیعه) rides beside it, each with its own honesty flag when that line is itself a placeholder. A room in a shared home (`همخونه` / `هماتاقی` / `اجاره اتاق` / `اتاق از واحد` / `اتاق مجرد`) carries `shared_housing`; a room's price is not a flat's rent and is left out of a rent median while at least five whole units remain.
+- **Results are capped** (default 10, max 30); `page` goes to max 50 and `pages` merges up to 5 pages in one call. One deep-page call fetches page 1 plus at most 5 additional new pages; cached pages are free. Deeper walks are bounded and say where they stopped.
+- **Unknown input is never silent.** An unknown city is refused with the nearest real names; an unknown category is named in `filters_not_applied` (unless it was the only search term, when the call is refused and the refusal names it); an enum value that matches no option is returned with `options_note` listing what would work.
+- **`market_price` is not an appraisal.** It is the median of the ads this call fetched, with the sample size, every cut in `sample_views` when more than one reading applies, and what it does not control for.
 
 ## Privacy
 
-Phone numbers need the seller's own login, and **this server never logs in and never returns them** - no `phone`, `mobile` or `contact_number` field appears in search results or ad details. Ads are linked, not contacted: the user talks to the seller themselves.
+Phone numbers need the seller's own login. This server never logs in, never asks for credentials and never returns a `phone`, `mobile` or `contact_number` field. Ads are linked, not contacted: the user opens the ad URL and talks to the seller directly. No user data is stored; the only state is a short-lived response cache (10 minutes for searches and ads, 24 hours for city/category lists and model lists) and in-memory rate-limit counters (60 seconds per IP, never persisted).
 
 ## Data source
 
-Divar's public web listings (**undocumented, may change without notice**). This project is **not affiliated with or endorsed by Divar**.
+Divar's public web listings (`api.divar.ir`, undocumented and changeable without notice). This project is not affiliated with, endorsed by, or operated by Divar.
 
-## Status
+## Run it yourself
 
-**Free public service** on Cloudflare Workers. **Fair use: 20 requests per minute per IP** on `/mcp` (HTTP 429 with `retry-after`) - counted at the edge and in the server code, details in [SECURITY.md](SECURITY.md).
+Requires Node.js 20 or newer.
+
+```bash
+npm install
+npm run build
+node dist/index.js            # stdio server for local MCP clients
+node dist/index.js --http     # Streamable HTTP on http://localhost:3001/mcp (health at /health)
+```
+
+Use an absolute path in your client config; agents do not share your shell working directory:
+
+```json
+{
+  "mcpServers": {
+    "divar": {
+      "command": "node",
+      "args": ["/absolute/path/to/divar-mcp/dist/index.js"]
+    }
+  }
+}
+```
+
+The Node HTTP transport mirrors the Worker routes: `/mcp`, `/health`, `/` (landing page), `/og.png` and the font files. It binds to `127.0.0.1` by default; set `HOST=0.0.0.0` when you intentionally want other machines on your network to reach it. To deploy your own Worker, replace `account_id` in `wrangler.toml` with your Cloudflare account id (or run `npx wrangler login` and follow its prompt) and run `npx wrangler deploy`. The repository's `wrangler.toml` points at the maintainer's account because that is where the hosted copy runs.
+
+## Check it
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm test            # build + offline test suite
+npm run eval        # deterministic QA checks over the MCP surface
+npm run fuzz        # junk-input matrix (offline, upstream stubbed)
+npm run test:live   # paced live smoke against the real API (~60s)
+npm run verify:remote  # drive the deployed worker end-to-end
+node scripts/verify-live.mjs  # public live verifier (no install needed)
+```
+
+`node scripts/verify-live.mjs` speaks Streamable HTTP to the live endpoint, checks all 7 tools, the honest-data contract, error paths and that the live version matches the newest entry in [CHANGELOG.md](CHANGELOG.md). The same script runs hourly in CI: [![Live verify](https://github.com/mmdju/divar-mcp/actions/workflows/verify.yml/badge.svg)](https://github.com/mmdju/divar-mcp/actions/workflows/verify.yml).
+
+## Project layout
+
+| Path | What it holds |
+|---|---|
+| `src/` | Worker + Node server (TypeScript, no runtime dependencies beyond the MCP SDK and fa-text-utils) |
+| `src/data/` | Generated snapshots: 236 categories, 1177 cities, 31 provinces, 251 filter widgets over 19 leaves |
+| `scripts/` | Probes, data refresh, live smoke, deployed-worker verifier and the public live verifier |
+| `docs/` | Tool reference, architecture notes and TypeScript card types |
+| `examples/` | Copy-paste sample flows, a Python client and an `mcp.json` snippet |
+| `tests/` | Offline test suite (`node --test`) |
 
 ## License
 
-Showcase repository (**docs only, no source published**) - see [LICENSE](LICENSE). Security notes in [SECURITY.md](SECURITY.md). Persian version in [README_FA.md](README_FA.md).
+MIT. See [LICENSE](LICENSE). The licence covers the code in this repository; the ad data belongs to Divar and its users. The landing page's Vazirmatn font files (`assets/vazirmatn-*.woff2`) are by Saber Rastikerdar under the SIL Open Font License 1.1 (see `assets/OFL-Vazirmatn.txt`).

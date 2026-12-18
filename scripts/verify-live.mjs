@@ -3,12 +3,14 @@
 //
 //   node verify-live.mjs
 //
-// What it does: lists tools over Streamable HTTP, calls tools/list +
-// tools/call for a search, a details read, a privacy sweep and an
-// invalid-token error path, asserts the honest-data contract
-// (toman prices, negotiable = null, empty envelope on misses), and compares
-// the version the live service reports against the newest release in this
-// repo's CHANGELOG. No source needed.
+// What it does: lists tools over Streamable HTTP, calls tools/list and
+// tools/call for searches (including the 0.11.0 deed_type / price-per-sqm,
+// house-villa-rent and phone-originality filters), an ad details read, a
+// market_price check, prompts/resources, error paths and a privacy sweep. It
+// asserts the honest-data contract (Toman prices, negotiable = null, errors
+// shaped as guidance) and compares the version the live service reports with
+// the newest release in this repo's CHANGELOG. No install needed - it only
+// uses Node's built-in APIs.
 import { readFileSync } from "node:fs";
 
 const ENDPOINT = process.env.DIVAR_MCP_URL ?? "https://divar-mcp.mmdju2.workers.dev/mcp";
@@ -140,6 +142,43 @@ async function main() {
     `items=${(cdata.items ?? []).length}`
   );
 
+  // 2c. 0.11.0 filters must reach upstream, not be disclosed as unapplied.
+  const deed = await rpc("tools/call", {
+    name: "search_ads",
+    arguments: {
+      category: "apartment-sell",
+      deed_type: ["single_page"],
+      max_price_per_sqm_toman: 150000000,
+      limit: 2,
+    },
+  });
+  const ddata = jsonOf(deed.result) ?? {};
+  check(
+    "deed_type + price per sqm answer on the live service",
+    Array.isArray(ddata.items) && ddata.items.length > 0 && !ddata.filters_not_applied,
+    `items=${(ddata.items ?? []).length}`
+  );
+  const villaRent = await rpc("tools/call", {
+    name: "search_ads",
+    arguments: { category: "house-villa-rent", parking: true, limit: 2 },
+  });
+  const vdata = jsonOf(villaRent.result) ?? {};
+  check(
+    "house-villa-rent filters answer on the live service",
+    Array.isArray(vdata.items) && vdata.items.length > 0 && !vdata.filters_not_applied,
+    `items=${(vdata.items ?? []).length}`
+  );
+  const originality = await rpc("tools/call", {
+    name: "search_ads",
+    arguments: { category: "mobile-phones", originality: "غیر اصل", limit: 2 },
+  });
+  const odata = jsonOf(originality.result) ?? {};
+  check(
+    "phone originality answers on the live service",
+    Array.isArray(odata.items) && odata.items.length > 0 && !odata.filters_not_applied,
+    `items=${(odata.items ?? []).length}`
+  );
+
   // 3. Details on a real token from search - still no phone.
   if (first.token) {
     const details = await rpc("tools/call", { name: "ad_details", arguments: { token: first.token } });
@@ -158,7 +197,9 @@ async function main() {
     check(
       "market_price returns a sample",
       typeof pdata?.sample?.priced_ads === "number",
-      pdata ? `priced=${pdata.sample.priced_ads}` : `no JSON card - the live service answered ${JSON.stringify(textOf(priced.result).slice(0, 80))}`
+      pdata?.sample
+        ? `priced=${pdata.sample.priced_ads}`
+        : `no sample - the live service answered ${JSON.stringify(textOf(priced.result).slice(0, 80))}`
     );
     check(
       "market_price refuses to be Divar's appraisal",
@@ -183,6 +224,22 @@ async function main() {
   const resources = await rpc("resources/list", {}).catch(() => ({}));
   const uris = (resources.result?.resources ?? []).map((r) => r.uri);
   check("resources/list serves divar://cities", uris.includes("divar://cities"), `${uris.length} resources`);
+
+  // 7. Filter resources speak the caller's parameter names, not raw upstream keys.
+  const filterRes = await rpc("resources/read", { uri: "divar://category-filters/apartment-sell" });
+  let filterJson = {};
+  try {
+    filterJson = JSON.parse(filterRes.result?.contents?.[0]?.text ?? "{}");
+  } catch {
+    filterJson = {};
+  }
+  check(
+    "filter resource carries caller params (deed_type, price per sqm)",
+    Array.isArray(filterJson.params) &&
+      filterJson.params.includes("deed_type") &&
+      filterJson.params.includes("min_price_per_sqm_toman") &&
+      filterJson.filter_keys.includes("price_per_square")
+  );
 
   const failed = checks.filter((c) => !c.ok);
   console.log(`\nVERIFY-DONE passed=${checks.length - failed.length} failed=${failed.length}`);

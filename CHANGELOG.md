@@ -2,6 +2,28 @@
 
 Releases of the **hosted service** (`https://divar-mcp.mmdju2.workers.dev/mcp`). Dates are UTC.
 
+## 0.11.0 - 2026-12-18
+
+**The filters Divar's own site offers on property and tablet pages are wired now - each one probed value-level against the live endpoint before it reached the server.** A filter was only accepted when two disjoint windows returned different pages (or a boolean flag reshaped the page); an unknown key is silently ignored upstream, so a status 200 proves nothing on its own.
+
+- **Property rent.** The building-fact family was rent-only for `apartment-rent` before; now the other rent leaves carry their verified keys too: `house-villa-rent` (size, rooms, deposit, rent, amenities, age, rebuilt, direction, heating/cooling, floor type, toilet, hot water, seller type), `office-rent` (size, rooms, deposit, rent, age, floor, parking, elevator, warehouse, seller type), `shop-rent`, `commercial-rent` and `industry-agriculture-business-rent` (size, deposit, rent, seller type, plus rooms/age where offered).
+- **Property sale.** Each of the eight wired sale leaves now takes `min_price_per_sqm_toman` / `max_price_per_sqm_toman` (price per square metre, in Toman, checked against each ad's own price and size); `apartment-sell` and `house-villa-sell` add `deed_type` (`تک‌برگ` / `منگوله‌دار` / `قول‌نامه‌ای` / `سایر`); `office-sell` adds building age and floor; `shop-sell` adds building age; `industry-agriculture-business-sell` now carries filters at all (size, rooms, building age, seller type, sort, price per square metre). `plot-old` still leaves `parking` out on purpose: Divar honours the key but every land result empties.
+- **Phones and tablets.** Phone `originality` (`اصل` / `غیر اصل`) was listed as a no-op in the old notes; re-probed today it works, and is wired. `mobile-tablet` gained condition, seller type, exchange and sort. An unknown colour on phones used to reach upstream and turn into a 400 for the whole search; colours are now validated against the site's own list and disclosed when unknown, like every other enum.
+- **Caller-facing filter lists.** `divar_suggest`'s `category_filters` and the `divar://category-filters` resources used to publish Divar's raw upstream keys (`credit`, `business-type`, `base_color`), which are not the names `search_ads` accepts. They now publish the parameter names to copy into a call (`min_credit_toman`, `seller_type`, `color`, …), with the upstream keys kept beside them in the resource.
+
+**Transport and openness:**
+
+- The hosted Worker now counts bodies as they stream, so a chunked upload with no content-length cannot bypass the 1 MB cap; the local Node transport answers 413 before closing the socket, binds to loopback by default and matches routes on the pathname like the Worker. Response bodies of failed/retried upstream calls are cancelled, and a timeout while reading a response is retried as a network error.
+- The landing page and Worker now ship **Vazirmatn** (SIL OFL 1.1, licence in `assets/OFL-Vazirmatn.txt`) instead of the paid Doran Pro files, so the repository's fonts can be redistributed. The source and these docs are published together in this repository under MIT.
+
+**Fixes and rebuilds:**
+
+- `scripts/vendor-assets.mjs` now refreshes the filter widgets of all 19 scraped filter leaves (251 fields, up from 44 over 2 leaves), with pacing, retries, a soft-block guard when Divar returns its small empty page, and a write step that only commits the snapshots after every source answered. The category, city and province snapshots were rebuilt from the live site and are unchanged (236 categories, 1177 cities, 31 provinces).
+- `scripts/probe-filters.mjs` misread a filter that empties the list as "identical page" and printed FAKE; the verdict is fixed.
+- The Node HTTP transport now serves `/og.png` and the font files like the Worker (the landing page linked files the local server did not have), and reads request bodies as raw bytes so a multi-byte Persian character split across two chunks is not corrupted.
+- A spelling-variant retry no longer replaces the results of a page-2-or-deeper request with page 1. `find_best_value` and `divar_suggest` now include the defaulted/province city disclosure consistently, and `package-lock.json` is back in step with the package version.
+- Documentation rewritten in both languages: README, README_FA, tool reference, architecture and examples now describe the full property, car and phone filter surface; card types were corrected to match the fields the server actually returns.
+
 ## 0.10.0 - 2026-11-13
 
 **Three filters Divar added to its own site are wired, each probed against the live endpoint before it reached the server.**
@@ -16,7 +38,7 @@ Two smaller changes: a request body over the 1 MB cap is refused at the edge wit
 
 **`GET /mcp` stops feeding the daily budget.** That one path was running over 180,000 requests a day against a plan of 100,000, which is why the whole Cloudflare account kept answering "error code: 1027". It was not crawlers and not the tools: the Streamable HTTP transport says a server answers GET with `text/event-stream` or else `405`, and answering `200` with an HTML page does not read as an error to a client - it reads as a stream that opened and immediately ended. The official TypeScript SDK then reschedules a reconnect with its attempt counter pinned at 0, so `maxRetries: 2` never applies: one GET a second, for as long as the process lives, and two or three open sessions account for the whole total.
 
-`GET /mcp` now answers **405** unless the client asked for `text/html` - which every known client treats as the expected answer, and which is how a browser still gets the page (now with CORS and a cacheable header, where before it had neither). The Node `--http` transport answers the same way. The page itself no longer inlines its four Persian font weights as base64, so it went from 283 KB to 29 KB; they are served once from `/doran-*.woff2`, as the landing page already did.
+`GET /mcp` now answers **405** unless the client asked for `text/html` - which every known client treats as the expected answer, and which is how a browser still gets the page (now with CORS and a cacheable header, where before it had neither). The Node `--http` transport answers the same way. The page itself no longer inlines its four Persian font weights as base64, so it went from 283 KB to 29 KB; they are served once as font files (since 0.11.0 at `/vazirmatn-*.woff2`), as the landing page already did.
 
 Worth saying plainly: a cache header could never have fixed this. `*.workers.dev` has no zone, so there is no edge cache in front of the Worker, and a cache hit would have been billed as a standard request anyway. The 405 is the fix.
 
