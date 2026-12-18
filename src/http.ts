@@ -125,10 +125,9 @@ async function rawCall(
   body: unknown,
   lane: "search" | "details"
 ): Promise<Response> {
-  const pace = lane === "details" ? paceDetails : paceSearch;
-  await pace();
   // Recorded-upstream mode (DIVAR_FIXTURES env): replay a fixture instead of
-  // touching the network. See fixtures.ts - demos and shape checks only.
+  // touching the network. Check it before pacing: an offline replay should
+  // not pay the real network's 800 ms / 2 s lane delays.
   const hit = replayStore?.find(method, path, body);
   if (hit) {
     return new Response(JSON.stringify(hit.body), {
@@ -136,6 +135,8 @@ async function rawCall(
       headers: { "content-type": "application/json" },
     });
   }
+  const pace = lane === "details" ? paceDetails : paceSearch;
+  await pace();
   // A path with no fixture falls through to the real network on purpose:
   // silently faking a miss would lie during a demo.
   const init: RequestInit = {

@@ -72,7 +72,7 @@ Leaves with filters: rent leaves (`apartment-rent`, `house-villa-rent`, `office-
 
 | Param | Type | Works on | Notes |
 |---|---|---|---|
-| `min_size_sqm` / `max_size_sqm` | number | All home/property leaves above | Area in square metres. |
+| `min_size_sqm` / `max_size_sqm` | number | All home/property leaves above except `real-estate` | Area in square metres. |
 | `rooms` | string[] | `apartment-rent`, `house-villa-rent`, `office-rent`, `residential-rent`, `apartment-sell`, `house-villa-sell`, `office-sell`, `shop-sell`, `industry-agriculture-business-rent`, `industry-agriculture-business-sell` | Persian room-count words: `["بدون اتاق"]`, `["یک"]`, `["دو"]`, `["سه"]`, `["چهار"]`, `["بیشتر"]`. |
 | `min_credit_toman` / `max_credit_toman` | number | All rent leaves above | Deposit (rahn) window in Toman. |
 | `min_rent_toman` / `max_rent_toman` | number | All rent leaves above | Monthly rent window in Toman. |
@@ -91,7 +91,7 @@ Leaves with filters: rent leaves (`apartment-rent`, `house-villa-rent`, `office-
 | `min_price_per_sqm_toman` / `max_price_per_sqm_toman` | number | `apartment-sell`, `house-villa-sell`, `residential-sell`, `commercial-sell`, `office-sell`, `shop-sell`, `plot-old`, `industry-agriculture-business-sell` | Price per square metre in **Toman** (قیمت هر متر). |
 | `deed_type` | string[] | `apartment-sell`, `house-villa-sell` | `تک‌برگ` / `single_page` · `منگوله‌دار` / `multi_page` · `قول‌نامه‌ای` / `written_agreement` · `سایر` / `other`. |
 
-`sort` is available on the sale leaves (`apartment-sell`, `house-villa-sell`, `residential-sell`, `commercial-sell`, `office-sell`, `shop-sell`, `plot-old`, `industry-agriculture-business-sell`) and on cars, phones, tablets and goods leaves; rent leaves have no price sort upstream. `plot-old` has a `parking` checkbox on the site, but every land result is empty with it on, so the server deliberately does not offer it.
+`sort` is available on the sale leaves (`apartment-sell`, `house-villa-sell`, `residential-sell`, `commercial-sell`, `office-sell`, `shop-sell`, `plot-old`, `industry-agriculture-business-sell`) and on `light`, `vehicles`, `motorcycles`, `mobile-phones`, `mobile-tablet` and the goods leaves; rent leaves have no price sort upstream. `plot-old` has a `parking` checkbox on the site, but every land result is empty with it on, so the server deliberately does not offer it.
 
 ### Cars (`light`, alias `cars`; `vehicles` is a separate leaf with motorcycles, helmets and parts)
 
@@ -122,7 +122,7 @@ Leaves with filters: rent leaves (`apartment-rent`, `house-villa-rent`, `office-
 | `min_storage_gb` / `max_storage_gb` | number | `mobile-phones` only: internal storage window in GB. Picks from the site's actual options (`512MB`, `1GB` … `640GB`, `1TB`); a range matching none is disclosed. |
 | `min_ram_gb` / `max_ram_gb` | number | `mobile-phones` only: RAM window in GB, from the site's options (`512MB`, `1GB` … `18GB`); a range matching none is disclosed. |
 | `color` | string | `mobile-phones` only for phones; Persian base colour, validated against the site's list (an unknown colour is disclosed with the full list). |
-| `sim_slots` | string | `mobile-phones` only: `1` · `2` · `3+` (`3` also maps to `3+`); anything else is disclosed. |
+| `sim_slots` | string | `mobile-phones` only: `1` · `2` · `3+` (`3` and `+3` also map to `+3`); anything else is disclosed. |
 | `installment` | boolean | `mobile-phones` only: instalment sale. |
 | `originality` | string | `mobile-phones` only: `اصل` / `original` or `غیر اصل` / `fake`. |
 | `seller_type`, `exchange`, `sort` | string | `mobile-phones`, `mobile-tablet`, `electronic-devices`, `computers`, `laptops`. |
@@ -131,7 +131,7 @@ Leaves with filters: rent leaves (`apartment-rent`, `house-villa-rent`, `office-
 
 Divar has no "price on request" field, so sellers type a placeholder number instead: `۱,۰۰۰ تومان` (the cheapest pages of cars and phones are full of these), a repeated digit such as `۱۱۱,۱۱۱,۱۱۱`, or an integer-limit value. Those ads are **kept and labelled**, never hidden:
 
-- `price_is_placeholder`, `price_placeholder_kind` (`typed_thousand` · `repeated_digits` · `sentinel_number` · `far_below_market`), `price_note`. On `search_ads` cards, `ad_details` and `compare_ads` these three keys are always present (`false` / `null` when no signal fired); `get_ads_batch` includes them only when one did.
+- `price_is_placeholder`, `price_placeholder_kind` (`typed_thousand` · `repeated_digits` · `sentinel_number` · `far_below_market`), `price_note`. On `search_ads` cards, full `ad_details` and `compare_ads` these three keys are always present (`false` / `null` when no signal fired); `get_ads_batch` and compact `ad_details` include them only when one did.
 - `price_reading` appears only when a signal fired: `read` (`ask_on_request` or `suspect`), `strength` (`certain`, `strong`, `weak`) and `because[]`. Shape signals carry their `rule`; market signals (`far_below_market`) additionally carry the median, sample size, share and 5% threshold they were judged against.
 - A page summarises them in `placeholder_price_ads`, `placeholder_price_kinds`, `placeholder_price_note`.
 - Placeholders never set a median or `cheapest_toman` while enough honest ads remain: at least 2 in `compare_ads`, at least 5 in `market_price`, and at least 4 on a `market_scale` page. A thinner sample keeps them in the maths and the response says so.
@@ -194,7 +194,7 @@ Answer "is this price normal?" for one ad (`token`) or a market (`category`). It
 
 - Scope: same category and city (or cities), optional `brand_model`, and an explicit `query` or - when pricing a token - the ad's own title first. If the title yields fewer than 8 priced ads, the sample widens to the whole category (`comparison_term_widened` + `comparison_term_note`).
 - `sample`: `priced_ads`, `min_toman`, `p25_toman`, `median_toman`, `p75_toman`, `max_toman`, plus `negotiable_ads_excluded`, `unpriced_ads_excluded`, `placeholder_prices_excluded` and, on rent searches, `shared_housing_excluded` when it fires.
-- Placeholder prices (under 5% of the sample median, or a shape that needs no sample) are kept out of the maths and shown in `sample_ads_placeholder_prices` with their flags.
+- Placeholder prices - fake shapes that need no sample (a typed `۱,۰۰۰`, a repeated digit, a sentinel) and numbers under 5% of the sample median - are kept out of the maths while at least five honestly priced ads remain, and shown in `sample_ads_placeholder_prices` with their own flags and `price_reading`.
 - Rent medians are built from whole units whenever at least five honestly priced whole units remain; room shares are listed in `sample_ads_shared_housing`.
 - `sample_views` appears when at least one cut changed the pool and publishes the same pool under each relevant reading (`as_fetched`, `honest_asks`, `whole_units`, `honest_whole_units`), with `left_out_ads`; `sample_view_used` names the reading behind `sample`, `sample_views_left_out` names up to 5 dropped tokens per cut, and `sample_views_note` explains the views.
 - `comparison`: for a priced token, `vs_median_percent`, `percentile`, `position` (`below_median` / `around_median` / `above_median`, ±10% band) and a plain `read`. For a negotiable, unpriced, رهن کامل, or placeholder-priced token, `position: "unknown"` with the reason; a placeholder never gets a verdict.
@@ -252,7 +252,7 @@ Read-only `divar://` JSON resources:
 Every tool response carries `attribution` (data source, not affiliated with Divar).
 
 - **Location disclosures** (search, suggest, market_price, find_best_value, resources): `city_ids_used`, `city_defaulted`, `city_scope_note` for provinces, `city_resolved` + `unknown_cities` + `city_note` when part of the input did not resolve, `cities_ignored` past the 5-city cap, and `city_applied: false` + `city_applied_note` when none of the returned ads comes from the requested city.
-- **`search_ads`**: `items`, `returned`, `candidates`, `page`, `has_next_page`, optional `note`, `query_retried` + `query_used`, the disclosure fields (`filters_not_applied`, `filters_note`, `options_note`, `sort_note`, `exchange_note`, `seller_type_note`, `brand_model_note`, `category_note`), paging fields (`page_requested`, `page_returned`, `page_note`, `pages_requested`, `pages_returned`, `pages_note`), placeholder summaries (`placeholder_price_ads`, `placeholder_price_kinds`, `placeholder_price_note`) and `shared_housing_ads` + `shared_housing_note`. An empty search returns `{ items: [], returned: 0, message, suggestion, ...city/filter disclosures }` without `candidates`, `page` or `has_next_page`.
+- **`search_ads`**: `items`, `returned`, `candidates`, `page`, `has_next_page`, optional `note`, `query_retried` + `query_used`, the disclosure fields (`filters_not_applied`, `filters_note`, `options_note`, `range_note`, `sort_note`, `exchange_note`, `seller_type_note`, `brand_model_note`, `category_note`), paging fields (`page_requested`, `page_returned`, `page_note`, `pages_requested`, `pages_returned`, `pages_note`), placeholder summaries (`placeholder_price_ads`, `placeholder_price_kinds`, `placeholder_price_note`) and `shared_housing_ads` + `shared_housing_note`. An empty search returns `{ items: [], returned: 0, message, suggestion, ...city/filter disclosures }` without `candidates`, `page` or `has_next_page`.
 - **`divar_suggest`**: `query`, `categories`, `category_matches`, `verticals`, `cities` (short list), `city_matches`, `neighbourhoods`, `guessed_category`, `category_filters` (leaf and alias → `search_ads` parameter names), `filter_help`, category/city counts and notes (`cities_note`, `categories_note`).
 - **`find_best_value`**: `picks`, `in_budget`, `budget_toman`, `honestly_priced_in_budget`, `cheapest_toman`, `picks_note`, `budget_note`, `market_scale` + `market_scale_note`, `placeholder_price_ads` + `placeholder_price_note`, `negotiable_included`, city disclosures and `note`.
 - **`market_price`** is described above; the empty-sample shape is `{ ...scope, sample: null, enough_comparables: false, ...city disclosures, note }`.

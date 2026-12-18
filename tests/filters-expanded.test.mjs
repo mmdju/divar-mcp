@@ -418,8 +418,22 @@ test("storage/RAM ranges pick only vendored option values (no invented 1024GB/13
   });
   assert.ok(!("internal_storage" in none.d), "no option in that range - nothing guessed");
   assert.equal(none.data.filters_not_applied.min_storage_gb, 2000);
-  assert.match(String(none.data.options_note), /1TB/);
+  assert.match(String(none.data.range_note), /1TB/);
+  assert.equal(none.data.options_note, undefined, "a numeric range is not an enum choice");
   assert.equal(none.data.filters_note, undefined, "not a 'leaf lacks key' case");
+
+  const both = await captureSearch({
+    query: "phone-ram-both-probe",
+    category: "mobile-phones",
+    min_ram_gb: 30,
+    max_ram_gb: 40,
+    limit: 1,
+  });
+  assert.ok(!("ram_memory" in both.d));
+  assert.equal(both.data.filters_not_applied.min_ram_gb, 30);
+  assert.equal(both.data.filters_not_applied.max_ram_gb, 40, "both bounds are named, neither vanishes");
+  assert.match(String(both.data.range_note), /min_ram_gb/);
+  assert.match(String(both.data.range_note), /max_ram_gb/);
 });
 
 test("rooms resolves Persian labels/digits through the vendored options and discloses unknown ones", async () => {
@@ -432,6 +446,14 @@ test("rooms resolves Persian labels/digits through the vendored options and disc
   assert.deepEqual(ok.d.rooms, { repeated_string: { value: ["دو", "سه"] } });
   assert.equal(ok.data.filters_not_applied, undefined);
 
+  const numeric = await captureSearch({
+    query: "rooms-numeric-probe",
+    category: "apartment-rent",
+    rooms: [2, "سه"],
+    limit: 1,
+  });
+  assert.deepEqual(numeric.d.rooms, { repeated_string: { value: ["دو", "سه"] } });
+
   const bad = await captureSearch({
     query: "rooms-bad-probe",
     category: "apartment-rent",
@@ -442,6 +464,15 @@ test("rooms resolves Persian labels/digits through the vendored options and disc
   assert.deepEqual(bad.data.filters_not_applied.rooms, ["پنج"]);
   assert.match(String(bad.data.options_note), /دو/);
   assert.equal(bad.data.filters_note, undefined, "enum failure is not a leaf-support failure");
+
+  const mixed = await captureSearch({
+    query: "rooms-mixed-invalid-probe",
+    category: "apartment-rent",
+    rooms: [2, null],
+    limit: 1,
+  });
+  assert.ok(!("rooms" in mixed.d), "a bad member refuses the whole parameter, not just itself");
+  assert.deepEqual(mixed.data.filters_not_applied.rooms, [2, null]);
 });
 
 test("an invalid enum on a leaf that lacks the key gets the unsupported note, not another leaf's options", async () => {
@@ -479,6 +510,17 @@ test("invalid condition, sim_slots, sort and exchange values are all disclosed",
   assert.match(String(r.data.sort_note), /newest/);
   assert.equal(r.data.filters_not_applied.exchange, "swap");
   assert.match(String(r.data.exchange_note), /only_exchanges/);
+
+  for (const value of ["3+", "+3", "3"]) {
+    const ok = await captureSearch({
+      query: `sim-option-${value.replace("+", "plus")}-probe`,
+      category: "mobile-phones",
+      sim_slots: value,
+      limit: 1,
+    });
+    assert.deepEqual(ok.d.sim_card_slot, { repeated_string: { value: ["+3"] } }, value);
+    assert.equal(ok.data.filters_not_applied, undefined, value);
+  }
 });
 
 test("Persian condition labels reach the wire and unknown car colours list every option", async () => {
@@ -547,6 +589,38 @@ test("a seller filter option the leaf does not offer (real-estate-business on ca
   assert.ok(!("business-type" in r.d));
   assert.equal(r.data.filters_not_applied.seller_type, "real-estate-business");
   assert.match(String(r.data.seller_type_note), /NOT applied/);
+});
+
+test("market_price drops shape placeholders above the 5% floor and names them", async () => {
+  const faNum = (n) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  const money = (m) => `${faNum((m * 1_000_000).toLocaleString("en-US"))} تومان`;
+  const row = (token, price) => ({
+    widget_type: "POST_ROW",
+    data: { title: "t", token, middle_description_text: price, top_description_text: "", image_count: 1 },
+  });
+  const rows = Array.from({ length: 10 }, (_, i) => row(`tokShape${i}`, money(100 + i * 10)));
+  rows.push(row("tokShapeFake", "۱۱۱,۱۱۱,۱۱۱ تومان"));
+
+  const { TOOLS } = await import("../dist/tools.js");
+  const tool = TOOLS.find((t) => t.name === "market_price");
+  const prev = globalThis.fetch;
+  globalThis.fetch = async (u) =>
+    String(u).includes("/postlist/w/search")
+      ? jsonRes({ list_widgets: rows, pagination: { has_next_page: false } })
+      : jsonRes({});
+  let data;
+  try {
+    data = await tool.run({ category: "light", city: "tehran", query: "shape-placeholder-probe" });
+  } finally {
+    globalThis.fetch = prev;
+  }
+  assert.equal(data.sample.priced_ads, 10, "the repeated-digit placeholder is out of the median");
+  assert.equal(data.sample.median_toman, 145_000_000);
+  assert.equal(data.sample.placeholder_prices_excluded, 1);
+  assert.deepEqual(data.sample_ads_placeholder_prices.map((c) => c.token), ["tokShapeFake"]);
+  assert.equal(data.sample_ads_placeholder_prices[0].price_placeholder_kind, "repeated_digits");
+  assert.equal(data.sample_view_used, "honest_asks");
+  assert.equal(data.sample_views.honest_asks.left_out_ads, 1);
 });
 
 test("a spelling-variant retry is not fired while walking a deeper page", async () => {

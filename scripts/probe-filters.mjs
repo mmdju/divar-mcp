@@ -70,6 +70,11 @@ for (const c of CASES) {
     await sleep(500);
     const got = await search(c.data, { leaf: c.leaf });
     const keep = overlap(base.tokens, got.tokens);
+    const samePage =
+      base.tokens.length > 0 &&
+      got.tokens.length === base.tokens.length &&
+      keep >= 0.99;
+    const sameOrder = samePage && got.tokens.every((t, i) => t === base.tokens[i]);
     const verdict =
       base.tokens.length === 0
         ? "INCONCLUSIVE (empty baseline)"
@@ -79,8 +84,10 @@ for (const c of CASES) {
             ? `REJECTED (HTTP ${got.status})`
             : got.tokens.length === 0
               ? "STRONG (empties list)"
-              : keep >= 0.99 && got.tokens.length === base.tokens.length
-                ? "FAKE (identical page)"
+              : samePage
+                ? sameOrder
+                  ? "FAKE (identical page)"
+                  : "REAL (reordered)"
                 : "REAL";
     out.push(
       `${c.label}: HTTP ${got.status} base=${base.tokens.length} filtered=${got.tokens.length} keep=${keep.toFixed(2)} -> ${verdict}`

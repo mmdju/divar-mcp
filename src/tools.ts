@@ -485,6 +485,7 @@ const searchTool: ToolDef = {
     const filters: Record<string, unknown> = {};
     // Inputs that resolved against no option land here and are disclosed below.
     const enumFailed: Record<string, { key: string; asked: string }> = {};
+    const rangeFailures: Array<{ param: string; asked: string; key: string }> = [];
     const range = (lo: unknown, hi: unknown) => {
       const o: Record<string, string> = {};
       const a = num(lo, 0);
@@ -545,10 +546,31 @@ const searchTool: ToolDef = {
     // and a word that matches no option is disclosed, never sent as a 400.
     const applyEnum = (param: string, key: string, multi: boolean): void => {
       const rawAsked = args[param];
-      const asked = multi
-        ? (Array.isArray(rawAsked) ? rawAsked.map((v) => str(v)) : typeof rawAsked === "string" ? [rawAsked] : []).filter(Boolean)
-        : [str(rawAsked)].filter(Boolean);
-      if (!asked.length) return;
+      const members = Array.isArray(rawAsked)
+        ? multi
+          ? rawAsked
+          : []
+        : rawAsked === undefined || rawAsked === null || rawAsked === ""
+          ? []
+          : [rawAsked];
+      if (!members.length) return;
+      const asked: string[] = [];
+      for (const m of members) {
+        const s =
+          typeof m === "number" && Number.isFinite(m)
+            ? String(m)
+            : typeof m === "string"
+              ? m.trim()
+              : "";
+        if (!s) {
+          // A null/empty/object member is an invalid value, not a smaller
+          // filter: disclose the whole parameter instead of silently dropping
+          // that member (all-or-nothing).
+          enumFailed[param] = { key, asked: JSON.stringify(rawAsked) };
+          return;
+        }
+        asked.push(s);
+      }
       if (!leaf) {
         // No category to resolve against; the disclosure below strips it anyway
         // (per-category filters with no category are never sent).
@@ -645,11 +667,11 @@ const searchTool: ToolDef = {
         })
         .map(([optKey]) => optKey);
       if (!picked.length) {
-        const param = hasLo ? loParam : hiParam;
-        enumFailed[param] = {
-          key,
-          asked: hasLo && hasHi ? `${a}-${b}` : hasLo ? `>=${a}` : `<=${b}`,
-        };
+        const asked = hasLo && hasHi ? `${a}-${b} GB` : hasLo ? `>= ${a} GB` : `<= ${b} GB`;
+        // Both bounds the caller gave are part of the refusal (the old path
+        // only named one and let the other vanish).
+        if (args[loParam] !== undefined) rangeFailures.push({ param: loParam, asked, key });
+        if (args[hiParam] !== undefined) rangeFailures.push({ param: hiParam, asked, key });
         return;
       }
       if (opts.length > 0 && picked.length === opts.length) return; // no effective bound
@@ -658,12 +680,13 @@ const searchTool: ToolDef = {
     applyStorageRange("min_storage_gb", "max_storage_gb", "internal_storage");
     applyStorageRange("min_ram_gb", "max_ram_gb", "ram_memory");
 
-    // SIM count: only the three options the site offers ("1", "2", "+3"); an
-    // unknown value is disclosed instead of vanishing.
+    // SIM count: resolve against the vendored options; "3+" and "3" both mean
+    // the site's "+3" option. Anything else is disclosed instead of vanishing.
     const sim = str(args.sim_slots).trim();
     if (sim && leaf && leafAcceptsFilter(leaf, "sim_card_slot")) {
-      const mapped = sim === "1" || sim === "2" ? sim : sim === "3+" || sim === "3" ? "+3" : null;
-      if (mapped) filters.sim_card_slot = { repeated_string: { value: [mapped] } };
+      const normalized = sim === "3+" || sim === "3" ? "+3" : sim;
+      const hit = resolveFilterOption(leaf, "sim_card_slot", normalized);
+      if (hit) filters.sim_card_slot = { repeated_string: { value: [hit] } };
       else enumFailed.sim_slots = { key: "sim_card_slot", asked: sim };
     }
 
@@ -682,21 +705,26 @@ const searchTool: ToolDef = {
     // model list, a model Divar does not list, or no category at all.
     let brandNote: Record<string, unknown> = {};
     if (str(args.brand_model)) {
-      const supported = leaf === "light" || leaf === "mobile-phones" || !leaf;
+      const brandLeaf = leaf === "light" || leaf === "mobile-phones";
       let slug: string | null = null;
-      if (supported) {
+      if (brandLeaf) {
         const { resolveBrandModel } = await import("./kenar.js");
-        slug = await resolveBrandModel(leaf || "light", args.brand_model);
+        slug = await resolveBrandModel(leaf!, args.brand_model);
         if (slug) filters.brand_model = { repeated_string: { value: [slug] } };
       }
       const brandSent = "brand_model" in filters && leafAcceptsFilter(leaf, "brand_model");
       if (!brandSent) {
         brandNote = {
-          brand_model_note: !supported
-            ? `Only 'light' (cars) and 'mobile-phones' carry a model list, so brand_model was NOT applied to '${leaf}' - the search below spans every model in that category. Pass category 'light' or 'mobile-phones', or drop brand_model.`
-            : !slug
-              ? `"${str(args.brand_model)}" did not match Divar's model list, so no model filter was sent - the search ran as plain text. Try the full model name ('Audi Q4', 'Galaxy S24'), or drop brand_model.`
-              : `brand_model needs a category: Divar keeps per-model lists inside 'light' (cars) and 'mobile-phones', so a model filter with no category body is dropped. Pass one of those as 'category' - the search below ran without it.`,
+          brand_model_note:
+            !leaf && !catRes.unknown
+              ? `brand_model needs a category: Divar keeps per-model lists inside 'light' (cars) and 'mobile-phones', so a model filter with no category body is dropped. Pass one of those as 'category' - the search below ran without it.`
+              : catRes.unknown
+                ? catRes.ambiguous
+                  ? `category "${catRes.unknown}" is ambiguous (${catRes.ambiguous.join(", ")}), so brand_model could not be resolved - pass 'light' (cars) or 'mobile-phones', or drop brand_model.`
+                  : `category "${catRes.unknown}" is not a Divar category, so brand_model could not be resolved - pass 'light' (cars) or 'mobile-phones', or drop brand_model.`
+                : !brandLeaf
+                  ? `Only 'light' (cars) and 'mobile-phones' carry a model list, so brand_model was NOT applied to '${leaf}' - the search below spans every model in that category. Pass category 'light' or 'mobile-phones', or drop brand_model.`
+                  : `"${str(args.brand_model)}" did not match Divar's model list, so no model filter was sent - the search ran as plain text. Try the full model name ('Audi Q4', 'Galaxy S24'), or drop brand_model.`,
         };
       }
     }
@@ -897,6 +925,21 @@ const searchTool: ToolDef = {
     // filters_note that would contradict the leaf's own allow-list.
     const dropped: Record<string, unknown> = { ...unsupported };
     for (const [param] of Object.entries(enumFailed)) dropped[param] = args[param];
+    for (const f of rangeFailures) dropped[f.param] = args[f.param];
+    const rangeNote: Record<string, unknown> =
+      rangeFailures.length > 0
+        ? {
+            range_note:
+              rangeFailures
+                .map((f) => {
+                  const opts = (filterFieldSpec(leaf, f.key)?.options ?? []).map(([k]) => k);
+                  return `${f.param} (${f.asked}) matched none of the sizes ${leaf ? `for '${leaf}'` : ""}` +
+                    (opts.length ? ` - available: ${opts.join(", ")}` : "");
+                })
+                .join(". ") +
+              ". Nothing was filtered by it - resend with a bound in GB that includes at least one of those sizes.",
+          }
+        : {};
     const optionsNote: Record<string, unknown> =
       Object.keys(enumFailed).length > 0
         ? {
@@ -954,12 +997,25 @@ const searchTool: ToolDef = {
       ...dropped,
     };
     const failedFilters = Object.keys(notApplied).length
-      ? { filters_not_applied: notApplied, ...droppedNote, ...optionsNote }
+      ? { filters_not_applied: notApplied, ...droppedNote, ...optionsNote, ...rangeNote }
       : {};
     // A seller filter with no upstream equivalent must be visible too.
     const sellerTypeInvalid =
       sellerType.length > 0 &&
       !["personal", "shop", "marketplace", "real-estate-business"].includes(sellerType);
+    // What seller_type values this specific leaf actually offers (for the note).
+    const sellerAllowed = (() => {
+      if (!leaf) return [];
+      if (leafAcceptsFilter(leaf, "goods-business-type")) return ["personal", "shop", "marketplace"];
+      if (leafAcceptsFilter(leaf, "business-type")) {
+        return [...new Set(
+          (filterFieldSpec(leaf, "business-type")?.options ?? [])
+            .map(([k]) => k)
+            .map((k) => (k === "car-business" ? "shop" : k))
+        )];
+      }
+      return [];
+    })();
     const sellerTypeNote = sellerTypeUnsupported
       ? {
           seller_type_note: sellerTypeInvalid
@@ -967,7 +1023,10 @@ const searchTool: ToolDef = {
               "so it was NOT applied. Pass one of those values, or drop seller_type."
             : `seller_type "${sellerType}" was NOT applied` +
               (leaf
-                ? `: the '${leaf}' category has no such upstream filter. `
+                ? sellerAllowed.length
+                  ? `: the '${leaf}' category carries a seller filter, but not the "${sellerType}" option - it accepts ` +
+                    `${sellerAllowed.map((v) => `"${v}"`).join(" or ")}. `
+                  : ": the category has no seller filter upstream. "
                 : " because no category was given (or the one given was not a Divar category), so the upstream " +
                   "seller key was unknown. ") +
               "The goods categories take \"personal\" or \"shop\", cars take \"personal\" or \"shop\" (=نمایشگاه), " +
@@ -2116,11 +2175,6 @@ const marketTool: ToolDef = {
             c.shared_housing === true && c.price_toman !== null && c.price_toman > 0
         )
       : [];
-    const pricedOf = (cards: AdCard[]) =>
-      cards
-        .filter((c): c is AdCard & { price_toman: number } => c.price_toman !== null && c.price_toman > 0)
-        .map((c) => c.price_toman)
-        .sort((a, b) => a - b);
     const wholeUnits = sharedAds.length ? walk.cards.filter((c) => !c.shared_housing) : walk.cards;
     // A whole unit only counts here if its number is an asking price. A typed
     // ۱,۰۰۰ is not one, and counting it as one turned the floor inside out: with
@@ -2162,25 +2216,49 @@ const marketTool: ToolDef = {
       p75_toman: Math.round(quantile(prices, 0.75)),
       max_toman: prices[prices.length - 1],
     });
-    // The same relative rule the placeholder cut has always used, taken per view:
-    // under 5% of that view's own median, and only dropped when at least five ads
-    // are left - a cut that leaves two numbers is not a median.
-    const cutOf = (prices: number[]) => {
-      const median = medianOf(prices);
-      const floor = median > 0 ? median * 0.05 : 0;
-      const junk = floor > 0 ? prices.filter((p) => p < floor) : [];
-      const dropped = junk.length > 0 && prices.length - junk.length >= 5;
-      return { median, floor, junk, dropped, kept: dropped ? prices.filter((p) => p >= floor) : prices };
+    // Cut one view of the pool: shape placeholders (a typed ۱,۰۰۰, a repeated
+    // digit, a sentinel) come out first when five honest ads remain; then the
+    // relative rule drops anything under 5% of the remaining median when five
+    // stay. Either cut leaves the ads in the answer (sample_ads_*), just not in
+    // the arithmetic.
+    const cutOf = (cards: AdCard[]) => {
+      const priced = cards.filter(
+        (c): c is AdCard & { price_toman: number } => c.price_toman !== null && c.price_toman > 0
+      );
+      const allPrices = priced.map((c) => c.price_toman).sort((a, b) => a - b);
+      const shapeClean = priced.filter((c) => !c.price_is_placeholder);
+      const shapeDropped = shapeClean.length >= 5 ? priced.filter((c) => c.price_is_placeholder) : [];
+      const stage1 = shapeDropped.length ? shapeClean : priced;
+      const stage1Prices = stage1.map((c) => c.price_toman).sort((a, b) => a - b);
+      const stageMedian = stage1Prices.length ? medianOf(stage1Prices) : NaN;
+      const floor = stage1Prices.length && stageMedian > 0 ? stageMedian * 0.05 : 0;
+      const far = floor > 0 ? stage1.filter((c) => c.price_toman < floor) : [];
+      const farDropped = far.length > 0 && stage1.length - far.length >= 5;
+      const droppedCards = [...shapeDropped, ...(farDropped ? far : [])];
+      const keptCards = (farDropped ? stage1.filter((c) => c.price_toman >= floor) : stage1)
+        .slice()
+        .sort((a, b) => a.price_toman - b.price_toman);
+      const kept = keptCards.map((c) => c.price_toman);
+      return {
+        allPrices,
+        pricedCount: priced.length,
+        shapeDropped,
+        farDropped,
+        floor,
+        dropped: droppedCards.length > 0,
+        droppedCards,
+        keptCards,
+        kept,
+        roughMedian: stageMedian,
+        median: kept.length ? medianOf(kept) : stageMedian,
+      };
     };
-    const rawPrices = pricedOf(walk.cards);
-    const wholePrices = pricedOf(wholeUnits);
-    const rawCut = cutOf(rawPrices);
-    const wholeCut = cutOf(wholePrices);
+    const rawCut = cutOf(walk.cards);
+    const wholeCut = cutOf(wholeUnits);
     // The cut this answer is built on - the same one as before, now named.
     const usedCut = sharedDropped ? wholeCut : rawCut;
-    const rough = usedCut.median;
+    const rough = usedCut.roughMedian;
     const junkFloor = usedCut.floor;
-    const junkPrices = usedCut.junk;
     const junkDropped = usedCut.dropped;
     const clean = usedCut.kept;
     const viewUsed = sharedDropped
@@ -2193,50 +2271,46 @@ const marketTool: ToolDef = {
     // The same pool under each cut, so the caller can read the number the two
     // decisions moved instead of only the number they produced. A view identical
     // to as_fetched is not repeated: it would be the same six numbers twice.
-    const sampleViews: Record<string, Record<string, unknown>> = { as_fetched: statsOf(rawPrices) };
+    const sampleViews: Record<string, Record<string, unknown>> = {
+      as_fetched: statsOf(rawCut.allPrices),
+    };
     if (sharedAds.length) {
-      sampleViews.whole_units = { ...statsOf(wholePrices), left_out_ads: sharedAds.length };
+      sampleViews.whole_units = { ...statsOf(wholeCut.allPrices), left_out_ads: sharedAds.length };
     }
     if (rawCut.dropped) {
-      sampleViews.honest_asks = { ...statsOf(rawCut.kept), left_out_ads: rawCut.junk.length };
+      sampleViews.honest_asks = { ...statsOf(rawCut.kept), left_out_ads: rawCut.droppedCards.length };
     }
     if (sharedAds.length && wholeCut.dropped) {
-      sampleViews.honest_whole_units = { ...statsOf(wholeCut.kept), left_out_ads: wholeCut.junk.length };
+      sampleViews.honest_whole_units = { ...statsOf(wholeCut.kept), left_out_ads: wholeCut.droppedCards.length };
     }
     // Up to five tokens per cut so the caller can fetch and read them itself -
     // "excluded" means out of this arithmetic, never out of the answer.
-    const belowFloorTokens = (cards: AdCard[], floor: number) =>
-      cards
-        .filter((c) => c.price_toman !== null && c.price_toman > 0 && c.price_toman < floor)
-        .map((c) => c.token)
-        .slice(0, 5);
     const viewsLeftOut: Record<string, string[]> = {
       ...(sharedAds.length ? { whole_units: sharedAds.slice(0, 5).map((c) => c.token) } : {}),
-      ...(rawCut.dropped ? { honest_asks: belowFloorTokens(walk.cards, rawCut.floor) } : {}),
+      ...(rawCut.dropped ? { honest_asks: rawCut.droppedCards.slice(0, 5).map((c) => c.token) } : {}),
       ...(sharedAds.length && wholeCut.dropped
-        ? { honest_whole_units: belowFloorTokens(wholeUnits, wholeCut.floor) }
+        ? { honest_whole_units: wholeCut.droppedCards.slice(0, 5).map((c) => c.token) }
         : {}),
     };
     // The ads behind those numbers, labelled rather than swallowed: they are
     // shown in the answer with their own price_note, and never counted in the
     // median. "Excluded" means out of the arithmetic, not out of the answer.
-    const placeholderCards =
-      junkFloor > 0
-        ? pool
-            .filter((c) => c.price_toman !== null && c.price_toman > 0 && c.price_toman < junkFloor)
-            // The sample size is the pool the median was taken over - before the
-            // cut - so "over N ad(s)" describes the median itself.
-            .map((c) =>
-              flagFarBelowMarket(c, rough, "the median of this sample", sharedDropped ? wholePrices.length : rawPrices.length)
-            )
-        : [];
+    const placeholderCards = usedCut.droppedCards.map((c) =>
+      c.price_is_placeholder
+        ? c
+        : flagFarBelowMarket(
+            c,
+            rough,
+            "the median of this sample",
+            sharedDropped ? wholeCut.pricedCount : rawCut.pricedCount
+          )
+    );
 
     // What the note below may claim about the whole units has to follow the
-    // arithmetic: one whose price the placeholder cut removed is not "in the
-    // median", so the count it quotes is taken over `clean`.
-    const wholeInMedian = junkDropped
-      ? wholePricedCards.filter((c) => c.price_toman >= junkFloor).length
-      : wholePricedCards.length;
+    // arithmetic: one whose price a cut removed is not "in the median", so the
+    // count it quotes is taken from the cards the used cut kept.
+    const keptTokens = new Set(usedCut.keptCards.map((c) => c.token));
+    const wholeInMedian = wholePricedCards.filter((c) => keptTokens.has(c.token)).length;
     const scope = {
       category: leaf,
       category_path: categoryPath(leaf),
@@ -2265,7 +2339,7 @@ const marketTool: ToolDef = {
       priced_ads: clean.length,
       negotiable_ads_excluded: negotiableAds,
       unpriced_ads_excluded: unpricedAds,
-      placeholder_prices_excluded: junkDropped ? junkPrices.length : 0,
+      placeholder_prices_excluded: junkDropped ? usedCut.droppedCards.length : 0,
       ...(sharedExcluded ? { shared_housing_excluded: sharedExcluded } : {}),
       min_toman: clean[0],
       p25_toman: Math.round(quantile(clean, 0.25)),
@@ -2350,9 +2424,7 @@ const marketTool: ToolDef = {
         : {}),
       ...(c.shared_housing ? { shared_housing: true, shared_housing_note: c.shared_housing_note } : {}),
     });
-    const pricedCards = pool
-      .filter((c): c is AdCard & { price_toman: number } => c.price_toman !== null && c.price_toman >= (clean[0] ?? 0))
-      .sort((a, b) => a.price_toman - b.price_toman);
+    const pricedCards = usedCut.keptCards;
     const medianNeighbours = [...pricedCards]
       .sort((a, b) => Math.abs(a.price_toman - median) - Math.abs(b.price_toman - median))
       .slice(0, 3);
@@ -2373,8 +2445,8 @@ const marketTool: ToolDef = {
             sample_views_note:
               `The sample above is read the way '${viewUsed}' reads it. sample_views is the same pool under each cut: ` +
               "as_fetched is every priced ad as typed, whole_units leaves the room shares out (همخونه - a room's price is " +
-              "not a flat's rent), honest_asks leaves out placeholder prices (under 5% of that reading's own median), and " +
-              "honest_whole_units applies both. left_out_ads on a view is how many ads that reading dropped, and " +
+              "not a flat's rent), honest_asks leaves out placeholder prices (fake price shapes, and numbers under 5% of that " +
+              "reading's own median), and honest_whole_units applies both. left_out_ads on a view is how many ads that reading dropped, and " +
               "sample_views_left_out names up to five of their tokens - fetch them with get_ads_batch and judge for " +
               "yourself. No reading is truer than another: they answer different questions, and picking one is the caller's call.",
           }
@@ -2421,8 +2493,8 @@ const marketTool: ToolDef = {
         ? {
             sample_ads_placeholder_prices: placeholderCards.slice(0, 3).map(card),
             placeholder_prices_note:
-              `${placeholderCards.length} ad(s) in this sample carry a placeholder price - under 5% of the sample median ` +
-              `(${thousands(Math.round(junkFloor))} Toman), see price_note on each. ` +
+              `${placeholderCards.length} ad(s) in this sample carry a placeholder price (a typed fake shape such as ۱,۰۰۰, ` +
+              `or under 5% of the sample median ${thousands(Math.round(junkFloor))} Toman) - see price_note on each. ` +
               (junkDropped
                 ? "They are kept out of the median and the quartiles."
                 : "Too few ads remained to drop them, so they are still part of the maths - read the median as softer."),

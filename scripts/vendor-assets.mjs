@@ -440,8 +440,14 @@ for (const page of FILTER_PAGES) {
     added += Object.keys(keys).length;
     Object.assign(filterFields[leaf], keys);
   }
+  // A page that parses to zero fields is a markup change or a wrong URL, not
+  // a leaf with no filters: fail the refresh instead of writing a gap.
+  if (added === 0) throw new Error(`filter page ${page.leaf} (${page.url}) returned no fields - refusing to write an empty panel`);
   console.log(`filter page ${page.leaf}: ${added} field(s)`);
   await sleep(PAGE_GAP_MS);
+}
+if (Object.keys(filterFields).length < FILTER_PAGES.length) {
+  throw new Error(`filter panels came back for only ${Object.keys(filterFields).length} of ${FILTER_PAGES.length} pages`);
 }
 const fieldCount = Object.values(filterFields).reduce((n, keys) => n + Object.keys(keys).length, 0);
 if (fieldCount < 20) throw new Error(`filter fields look wrong: only ${fieldCount}`);

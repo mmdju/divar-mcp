@@ -54,7 +54,7 @@ export interface AdCard {
   deposit_is_placeholder?: true;
   deposit_note?: string;
   // Rentals only, and only when the ad's own title says so: this is a room in a
-  // shared home (همخونه / هماتاقی / اجاره اتاق / اتاق از واحد / اتاق مجرد)
+  // shared home (همخونه / همخانه / هماتاقی / هماتاق / اجاره اتاق / اتاق از واحد / اتاق مجرد / اتاق برای اجاره)
   // rather than a whole unit, so its number is a room's price and not a flat's
   // rent. A rent median can leave those out (market_price does, and says how
   // many); every list still shows them. Same contract as the deposit pair: absent
